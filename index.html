@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>DoNext — Priority To-Do</title>
-  <meta name="description" content="A simple offline to-do app that tells you what to do next. Works on phone, tablet and laptop.">
+  <title>WhatNXT — Priority To-Do</title>
+  <meta name="description" content="A simple to-do app that tells you what to do next. Sign in once and your tasks follow you across phone, tablet and laptop, even offline.">
   <meta name="theme-color" content="#6d5efc">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
@@ -12,8 +12,12 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="DoNext">
+  <meta name="apple-mobile-web-app-title" content="WhatNXT">
   <link rel="stylesheet" href="styles.css">
+  <script>
+    // Not signed in yet? Hide the app until the login screen is ready (avoids a flash of the app)
+    try { if (!localStorage.getItem('cloud.session.v1')) document.documentElement.classList.add('cloud-locked'); } catch (e) {}
+  </script>
   <script>
     // Apply the saved theme before the page paints (avoids a flash of the wrong theme)
     try {
@@ -27,7 +31,7 @@
     <aside class="sidebar">
       <div class="brand">
         <img src="icons/favicon.svg" alt="" width="30" height="30">
-        <span>DoNext</span>
+        <span>WhatNXT</span>
       </div>
 
       <nav class="nav" aria-label="Views">
@@ -92,7 +96,7 @@
               <button role="menuitem" data-menu="export">Export backup</button>
               <button role="menuitem" data-menu="import">Import backup</button>
               <hr>
-              <a role="menuitem" href="https://github.com/Om-sharma31/donext" target="_blank" rel="noopener">View on GitHub</a>
+              <a role="menuitem" href="https://github.com/Tomatoo0-90/donext" target="_blank" rel="noopener">View on GitHub</a>
             </div>
           </div>
         </div>
@@ -165,7 +169,7 @@
       <datalist id="tagList"></datalist>
 
       <label class="field">
-        <span>How long will it take? <em>(helps DoNext plan your day)</em></span>
+        <span>How long will it take? <em>(helps WhatNXT plan your day)</em></span>
         <select name="estimate">
           <option value="0">Not sure</option>
           <option value="10">10 min</option>
@@ -262,5 +266,7 @@
   <script src="ai.js"></script>
   <script src="planner.js"></script>
   <script src="game.js"></script>
+  <script src="cloud-config.js"></script>
+  <script src="cloud.js"></script>
 </body>
 </html>

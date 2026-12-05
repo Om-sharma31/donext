@@ -1,6 +1,6 @@
-/* DoNext service worker — makes the app work offline.
+/* WhatNXT service worker — makes the app work offline.
    Bump CACHE_VERSION whenever you change any app file so users get the update. */
-const CACHE_VERSION = 'donext-v7';
+const CACHE_VERSION = 'whatnxt-cloud-v1';
 const APP_FILES = [
   './',
   './index.html',
@@ -9,6 +9,8 @@ const APP_FILES = [
   './ai.js',
   './planner.js',
   './game.js',
+  './cloud-config.js',
+  './cloud.js',
   './manifest.webmanifest',
   './icons/favicon.svg',
   './icons/icon-192.png',

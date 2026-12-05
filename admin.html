@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>WhatNXT · Admin</title>
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <style>
+    :root { --bg:#f6f5f1; --surface:#fff; --text:#1c1b22; --muted:#6b6878; --border:#e5e2da; --accent:#6d5efc; --soft:#ecebff; }
+    @media (prefers-color-scheme: dark) { :root { --bg:#111017; --surface:#1a1922; --text:#ecebf3; --muted:#9b98ad; --border:#2d2b38; --accent:#8c80ff; --soft:#29254d; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { max-width: 900px; margin: 0 auto; padding: 28px 18px 60px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 22px; }
+    h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; }
+    h2 { font-size: 15px; margin: 0 0 10px; }
+    a, button { color: var(--accent); font: inherit; }
+    button { background: none; border: 1px solid var(--border); border-radius: 10px; padding: 7px 12px; cursor: pointer; color: var(--text); }
+    .sub { color: var(--muted); margin: 2px 0 0; font-size: 13.5px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+    .num { font-size: 30px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+    .label { color: var(--muted); font-size: 13px; }
+    .chart { margin-bottom: 16px; }
+    svg { width: 100%; height: 150px; display: block; }
+    .bar { fill: var(--accent); }
+    .axis { fill: var(--muted); font-size: 10px; }
+    .notice { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 22px; text-align: center; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>WhatNXT admin</h1>
+      <p class="sub" id="updated">Private. Only admins can see these numbers.</p>
+    </div>
+    <div><button id="refresh" type="button">Refresh</button> <a href="./">Back to app</a></div>
+  </header>
+
+  <p class="notice" id="notice" hidden></p>
+
+  <div id="data" hidden>
+    <section class="grid" id="tiles"></section>
+    <section class="card chart"><h2>New sign-ups per day (last 30 days)</h2><div id="signups"></div></section>
+    <section class="card chart"><h2>Active people per day (last 30 days)</h2><div id="active"></div></section>
+    <p class="sub">"Active" means the person opened the app that day while signed in. "Installed" means they opened it as an installed app at least once. Only counts are shown; task text is never read here.</p>
+  </div>
+</main>
+
+<script src="cloud-config.js"></script>
+<script>
+'use strict';
+const CFG = window.CLOUD_CONFIG;
+const SESSION_KEY = 'cloud.session.v1';
+const $ = (id) => document.getElementById(id);
+const NS = 'http://www.w3.org/2000/svg';
+
+function readSession() {
+  try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch { return null; }
+}
+async function call(path, opts = {}) {
+  const res = await fetch(CFG.url + path, {
+    method: opts.method || 'GET',
+    headers: Object.assign({ apikey: CFG.key, 'Content-Type': 'application/json' }, opts.token ? { Authorization: 'Bearer ' + opts.token } : {}),
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+  });
+  const text = await res.text();
+  let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  return { ok: res.ok, status: res.status, data };
+}
+async function token() {
+  let s = readSession();
+  if (!s) return null;
+  if (s.expires_at - 60 > Date.now() / 1000) return s.access_token;
+  const r = await call('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: s.refresh_token } });
+  if (!r.ok) return null;
+  s = { access_token: r.data.access_token, refresh_token: r.data.refresh_token, expires_at: r.data.expires_at, user: { id: r.data.user.id, email: r.data.user.email } };
+  localStorage.setItem(SESSION_KEY, JSON.stringify(s));
+  return s.access_token;
+}
+function say(text) { $('notice').textContent = text; $('notice').hidden = false; $('data').hidden = true; }
+
+function tile(value, label) {
+  const d = document.createElement('div'); d.className = 'card';
+  const n = document.createElement('div'); n.className = 'num'; n.textContent = Number(value).toLocaleString();
+  const l = document.createElement('div'); l.className = 'label'; l.textContent = label;
+  d.append(n, l); return d;
+}
+function bars(host, rows) {
+  const W = 600, H = 150, pad = 20, max = Math.max(1, ...rows.map((r) => r.n));
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', `Bar chart, ${rows.length} days, highest ${max}`);
+  const bw = (W - 10) / rows.length;
+  rows.forEach((r, i) => {
+    const h = (r.n / max) * (H - pad - 8);
+    const rect = document.createElementNS(NS, 'rect');
+    rect.setAttribute('class', 'bar'); rect.setAttribute('x', 5 + i * bw + 1.5); rect.setAttribute('width', Math.max(1, bw - 3));
+    rect.setAttribute('y', H - pad - h); rect.setAttribute('height', Math.max(r.n ? 2 : 0, h)); rect.setAttribute('rx', 2);
+    const t = document.createElementNS(NS, 'title'); t.textContent = `${r.day}: ${r.n}`; rect.append(t);
+    svg.append(rect);
+  });
+  [[0, rows[0]], [rows.length - 1, rows[rows.length - 1]]].forEach(([i, r], k) => {
+    const tx = document.createElementNS(NS, 'text'); tx.setAttribute('class', 'axis');
+    tx.setAttribute('y', H - 5); tx.setAttribute('x', k ? W - 5 : 5); tx.setAttribute('text-anchor', k ? 'end' : 'start');
+    tx.textContent = r.day.slice(5); svg.append(tx);
+  });
+  const top = document.createElementNS(NS, 'text'); top.setAttribute('class', 'axis'); top.setAttribute('x', 5); top.setAttribute('y', 10);
+  top.textContent = 'max ' + max; svg.append(top);
+  host.replaceChildren(svg);
+}
+
+async function load() {
+  const t = await token();
+  if (!t) { say('Please sign in to the app first, then open this page again.'); return; }
+  let r;
+  try { r = await call('/rest/v1/rpc/admin_stats', { method: 'POST', token: t, body: {} }); }
+  catch { say('No connection. Try again when you are online.'); return; }
+  if (r.status === 403 || (r.data && r.data.code === '42501')) { say('This account is not an admin.'); return; }
+  if (!r.ok) { say('Could not load the numbers. Please try again.'); return; }
+  const s = r.data;
+  $('notice').hidden = true; $('data').hidden = false;
+  $('tiles').replaceChildren(
+    tile(s.total_users, 'Total users'), tile(s.dau, 'Active today'), tile(s.wau, 'Active, 7 days'), tile(s.mau, 'Active, 30 days'),
+    tile(s.new_7d, 'New, 7 days'), tile(s.new_30d, 'New, 30 days'), tile(s.installed, 'Installed as app'), tile(s.tasks_stored, 'Tasks stored'),
+  );
+  bars($('signups'), s.signups_by_day); bars($('active'), s.active_by_day);
+  $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString() + ' · days are in India time';
+}
+$('refresh').addEventListener('click', load);
+load();
+</script>
+</body>
+</html>
