@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>WhatNXT · Admin</title>
+  <title>DoNext · Admin</title>
   <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
   <style>
     :root { --bg:#f6f5f1; --surface:#fff; --text:#1c1b22; --muted:#6b6878; --border:#e5e2da; --accent:#6d5efc; --soft:#ecebff; }
@@ -27,6 +27,12 @@
     .bar { fill: var(--accent); }
     .axis { fill: var(--muted); font-size: 10px; }
     .notice { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 22px; text-align: center; }
+    input, textarea { display: block; width: 100%; margin: 4px 0 10px; padding: 10px 12px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; }
+    .formrow { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    .formrow button { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+    .formrow button:disabled { opacity: .6; cursor: default; }
+    .list { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13.5px; }
+    .list strong { color: var(--text); }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -34,7 +40,7 @@
 <main>
   <header>
     <div>
-      <h1>WhatNXT admin</h1>
+      <h1>DoNext admin</h1>
       <p class="sub" id="updated">Private. Only admins can see these numbers.</p>
     </div>
     <div><button id="refresh" type="button">Refresh</button> <a href="./">Back to app</a></div>
@@ -46,6 +52,19 @@
     <section class="grid" id="tiles"></section>
     <section class="card chart"><h2>New sign-ups per day (last 30 days)</h2><div id="signups"></div></section>
     <section class="card chart"><h2>Active people per day (last 30 days)</h2><div id="active"></div></section>
+    <section class="card chart" id="announce">
+      <h2>Send a notification to everyone</h2>
+      <p class="sub" id="subs">Loading…</p>
+      <form id="annForm" novalidate>
+        <label class="label" for="annTitle">Title</label>
+        <input id="annTitle" maxlength="80" placeholder="New feature added" autocomplete="off">
+        <label class="label" for="annBody">Message</label>
+        <textarea id="annBody" maxlength="300" rows="3" placeholder="Tap the profile button to see what's new."></textarea>
+        <div class="formrow"><button type="submit" id="annSend">Send to everyone</button><span class="sub" id="annMsg"></span></div>
+      </form>
+      <h2 style="margin-top:16px">Recent</h2>
+      <ul id="annList" class="list"></ul>
+    </section>
     <p class="sub">"Active" means the person opened the app that day while signed in. "Installed" means they opened it as an installed app at least once. Only counts are shown; task text is never read here.</p>
   </div>
 </main>
@@ -131,8 +150,40 @@ async function load() {
   bars($('signups'), s.signups_by_day); bars($('active'), s.active_by_day);
   $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString() + ' · days are in India time';
 }
-$('refresh').addEventListener('click', load);
-load();
+async function loadNotify() {
+  const t = await token();
+  if (!t) return;
+  let r;
+  try { r = await call('/rest/v1/rpc/admin_notify_overview', { method: 'POST', token: t, body: {} }); } catch { return; }
+  if (!r.ok) { $('subs').textContent = 'Notification tools are not set up yet. Run supabase_notifications.sql first.'; $('annForm').hidden = true; return; }
+  $('annForm').hidden = false;
+  const o = r.data;
+  $('subs').textContent = `${o.subscribers} ${o.subscribers === 1 ? 'person has' : 'people have'} notifications on (${o.devices} ${o.devices === 1 ? 'device' : 'devices'}). Everyone else sees your message as a banner inside the app.`;
+  const list = $('annList');
+  list.replaceChildren(...o.recent.map((a) => {
+    const li = document.createElement('li');
+    const b = document.createElement('strong'); b.textContent = a.title;
+    li.append(b, ' · ' + a.body + ' · ' + new Date(a.created_at).toLocaleString() + (a.sent_at ? '' : ' (waiting to be sent)'));
+    return li;
+  }));
+}
+$('annForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const title = $('annTitle').value.trim(), body = $('annBody').value.trim();
+  if (!title || !body) { $('annMsg').textContent = 'Please write a title and a message.'; return; }
+  if (!confirm('Send this to everyone who has notifications on?')) return;
+  const t = await token();
+  if (!t) { $('annMsg').textContent = 'Please sign in again.'; return; }
+  $('annSend').disabled = true; $('annMsg').textContent = 'Sending…';
+  try {
+    const r = await call('/rest/v1/rpc/send_announcement', { method: 'POST', token: t, body: { p_title: title, p_body: body } });
+    if (r.ok) { $('annMsg').textContent = 'Queued. It is delivered within about a minute.'; $('annTitle').value = ''; $('annBody').value = ''; loadNotify(); }
+    else $('annMsg').textContent = 'Could not send. Are you signed in as the admin?';
+  } catch { $('annMsg').textContent = 'No connection. Try again.'; }
+  $('annSend').disabled = false;
+});
+$('refresh').addEventListener('click', () => { load(); loadNotify(); });
+load(); loadNotify();
 </script>
 </body>
 </html>

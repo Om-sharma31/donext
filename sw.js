@@ -1,6 +1,6 @@
-/* WhatNXT service worker — makes the app work offline.
+/* DoNext service worker — makes the app work offline.
    Bump CACHE_VERSION whenever you change any app file so users get the update. */
-const CACHE_VERSION = 'whatnxt-cloud-v1';
+const CACHE_VERSION = 'donext-cloud-v2';
 const APP_FILES = [
   './',
   './index.html',
@@ -60,6 +60,21 @@ self.addEventListener('fetch', (event) => {
     }
     return Response.error();
   })());
+});
+
+// A push message from the server (reminder or announcement): always show it as a notification
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) { data = {}; }
+  const title = String(data.title || 'DoNext').slice(0, 80);
+  const options = {
+    body: String(data.body || '').slice(0, 300),
+    icon: 'icons/icon-192.png',
+    badge: 'icons/icon-192.png',
+    data: { url: './' },
+  };
+  if (data.tag) options.tag = String(data.tag).slice(0, 80);
+  event.waitUntil(self.registration.showNotification(title, options));
 });
 
 // Tapping a reminder notification opens (or focuses) the app

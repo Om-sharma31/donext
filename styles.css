@@ -1,4 +1,4 @@
-/* ================= WhatNXT styles ================= */
+/* ================= DoNext styles ================= */
 
 :root {
   --bg: #f6f5f1;
@@ -666,3 +666,18 @@ html.cloud-locked .app, html.cloud-locked .fab, html.cloud-locked .focus-pill { 
 .cloud-profile .cloud-row.spread { justify-content: space-between; }
 .cloud-profile .btn.danger { color: var(--high); margin-top: 6px; }
 .cloud-profile a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+
+/* ---------- Cloud: notifications and announcements ---------- */
+.cloud-notif { display: grid; gap: 6px; }
+.cloud-notif select {
+  padding: 9px 10px; font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 10px;
+}
+.cloud-notif .cloud-label { margin-top: 6px; }
+.cloud-banner {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  margin: 0 0 14px; padding: 12px 14px; border-radius: 12px;
+  background: var(--accent-soft); color: var(--text); border: 1px solid var(--border);
+}
+.cloud-banner p { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
+.cloud-banner-x { border: 0; background: transparent; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; padding: 0 4px; }

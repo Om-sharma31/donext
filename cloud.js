@@ -1,5 +1,5 @@
 /* =========================================================
-   WhatNXT Cloud: email-code login, profile, and sync
+   DoNext Cloud: email-code login, profile, and sync
    ---------------------------------------------------------
    The app still works from localStorage (so it is fast and
    works offline). This file adds:
@@ -331,7 +331,7 @@
       const form = h('form', { novalidate: true }, input, btn);
       card.replaceChildren(
         h('img', { src: 'icons/favicon.svg', alt: '', width: '44', height: '44' }),
-        h('h1', { text: 'Welcome to WhatNXT' }),
+        h('h1', { text: 'Welcome to DoNext' }),
         h('p', { class: 'cloud-sub', text: 'Sign in with your email. We will send you a short code, so there is no password to remember.' }),
         form, msg,
         h('p', { class: 'cloud-fine', text: 'Your tasks sync to all your devices. We only store your email and your task data.' }),
@@ -477,6 +477,7 @@
     if (busyEl) { busyEl.remove(); busyEl = null; }
     loadProfile();
     touch();
+    checkAnnouncement();
   }
 
   /* ---------- Profile chip, menu item, dialog ---------- */
@@ -525,6 +526,153 @@
     if (chip) chip.dataset.sync = !navigator.onLine || lastError || Object.keys(meta.dirty).length ? 'pending' : 'ok';
   }
 
+  /* ---------- Notifications (Web Push) ---------- */
+  const pushSupported = () =>
+    !!CFG.vapidPublicKey && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  function b64uToBytes(str) {
+    const pad = '='.repeat((4 - (str.length % 4)) % 4);
+    const bin = atob((str + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  }
+  const sameBytes = (a, b) => {
+    const x = new Uint8Array(a), y = new Uint8Array(b);
+    return x.length === y.length && x.every((v, i) => v === y[i]);
+  };
+  function swReady() {
+    return Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((_, rej) => setTimeout(() => rej(new Error('The app is not ready for notifications yet. Reload the page and try again.')), 5000)),
+    ]);
+  }
+  async function getSub() {
+    const reg = await swReady();
+    return { reg, sub: await reg.pushManager.getSubscription() };
+  }
+  async function saveSub(sub, morning, lead) {
+    const token = await freshToken();
+    if (!token || !navigator.onLine) throw new Error('Connect to the internet to change notification settings.');
+    const j = sub.toJSON();
+    const r = await api('/rest/v1/rpc/save_push_subscription', {
+      method: 'POST', token,
+      body: {
+        p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth,
+        p_tz: (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata'),
+        p_morning_hour: morning === '' || morning == null ? null : Number(morning),
+        p_lead: Number(lead),
+      },
+    });
+    if (!r.ok) throw new Error(errText(r, 'Could not save notification settings.'));
+  }
+  async function enablePush(morning, lead) {
+    if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications were not allowed.');
+    const { reg, sub: existing } = await getSub();
+    const key = b64uToBytes(CFG.vapidPublicKey);
+    let sub = existing;
+    if (sub && !(sub.options && sub.options.applicationServerKey && sameBytes(sub.options.applicationServerKey, key))) {
+      await sub.unsubscribe(); // made for a different server key: start fresh
+      sub = null;
+    }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    await saveSub(sub, morning, lead);
+  }
+  async function disablePush() {
+    if (!pushSupported()) return;
+    let sub = null;
+    try { sub = (await getSub()).sub; } catch { return; }
+    if (!sub) return;
+    const endpoint = sub.endpoint;
+    try { await sub.unsubscribe(); } catch { /* ignore */ }
+    const token = await freshToken();
+    if (token && navigator.onLine) {
+      try { await api('/rest/v1/push_subscriptions?endpoint=eq.' + encodeURIComponent(endpoint), { method: 'DELETE', token }); } catch { /* ignore */ }
+    }
+  }
+
+  const MORNING_OPTIONS = [['', 'Off'], ['6', '6:00 AM'], ['7', '7:00 AM'], ['8', '8:00 AM'], ['9', '9:00 AM'], ['10', '10:00 AM'], ['11', '11:00 AM'], ['12', '12:00 PM']];
+  const LEAD_OPTIONS = [['0', 'Off'], ['15', '15 minutes before'], ['30', '30 minutes before'], ['60', '1 hour before'], ['120', '2 hours before']];
+  function select(id, options, value) {
+    const sel = h('select', { id });
+    for (const [v, label] of options) { const o = h('option', { value: v, text: label }); if (String(value) === v) o.selected = true; sel.append(o); }
+    return sel;
+  }
+
+  async function renderNotifBox(box) {
+    if (!pushSupported()) {
+      box.replaceChildren(h('p', { class: 'cloud-sub', text: 'Notifications are not available in this browser. On iPhone or iPad, add the app to your Home Screen first, then open it from there.' }));
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      box.replaceChildren(h('p', { class: 'cloud-sub', text: 'Notifications are blocked for this site. Allow them in your browser settings, then open this screen again.' }));
+      return;
+    }
+    box.replaceChildren(h('p', { class: 'cloud-sub', text: 'Checking…' }));
+    let sub = null;
+    try { sub = (await getSub()).sub; } catch { /* not ready */ }
+    const on = Notification.permission === 'granted' && !!sub;
+    let morning = '8', lead = '30';
+    if (on && navigator.onLine) {
+      const token = await freshToken();
+      if (token) {
+        try {
+          const r = await api(`/rest/v1/push_subscriptions?select=morning_hour,lead_minutes&endpoint=eq.${encodeURIComponent(sub.endpoint)}`, { token });
+          if (r.ok && r.data && r.data[0]) {
+            morning = r.data[0].morning_hour == null ? '' : String(r.data[0].morning_hour);
+            lead = String(r.data[0].lead_minutes);
+          }
+        } catch { /* use defaults */ }
+      }
+    }
+    const note = h('p', { class: 'cloud-fine' });
+    const morningSel = select('notifMorning', MORNING_OPTIONS, morning);
+    const leadSel = select('notifLead', LEAD_OPTIONS, lead);
+    const toggle = h('button', { type: 'button', class: on ? 'btn ghost small' : 'btn primary small', text: on ? 'Turn off notifications' : 'Turn on notifications' });
+    toggle.addEventListener('click', async () => {
+      toggle.disabled = true; note.textContent = '';
+      try {
+        if (on) await disablePush(); else await enablePush(morningSel.value, leadSel.value);
+        await renderNotifBox(box);
+      } catch (e) { note.textContent = e.message || 'Something went wrong.'; toggle.disabled = false; }
+    });
+    const onChange = async () => {
+      if (!on) return;
+      try { await saveSub(sub, morningSel.value, leadSel.value); note.textContent = 'Saved.'; }
+      catch (e) { note.textContent = e.message || 'Could not save.'; }
+    };
+    morningSel.addEventListener('change', onChange);
+    leadSel.addEventListener('change', onChange);
+    box.replaceChildren(
+      h('p', { class: 'cloud-sub', text: on ? 'Notifications are on for this device.' : 'Get a reminder even when the app is closed.' }),
+      h('label', { class: 'cloud-label', for: 'notifMorning', text: 'Morning summary (tasks due today or overdue)' }), morningSel,
+      h('label', { class: 'cloud-label', for: 'notifLead', text: 'Remind me before tasks that have a time' }), leadSel,
+      h('div', { class: 'cloud-row' }, toggle), note,
+    );
+  }
+
+  /* ---------- Announcement banner ---------- */
+  const ANN_KEY = 'cloud.ann.seen';
+  let lastAnn = 0, banner = null;
+  function showBanner(a) {
+    if (banner) banner.remove();
+    const close = h('button', { type: 'button', class: 'cloud-banner-x', 'aria-label': 'Dismiss', text: '×' });
+    banner = h('div', { class: 'cloud-banner', role: 'status' }, h('div', {}, h('strong', { text: a.title }), h('p', { text: a.body })), close);
+    close.addEventListener('click', () => { rawSet(ANN_KEY, String(a.id)); banner.remove(); banner = null; });
+    const main = document.querySelector('.main');
+    if (main) main.prepend(banner);
+  }
+  async function checkAnnouncement() {
+    if (!session || !navigator.onLine || Date.now() - lastAnn < 10 * 60 * 1000) return;
+    const token = await freshToken();
+    if (!token) return;
+    try {
+      const r = await api('/rest/v1/announcements?select=id,title,body,created_at&order=created_at.desc&limit=1', { token });
+      lastAnn = Date.now();
+      const a = r.ok && Array.isArray(r.data) ? r.data[0] : null;
+      if (!a || String(a.id) === rawGet(ANN_KEY)) return;
+      if (Date.now() - Date.parse(a.created_at) > 14 * 86400000) return; // old news
+      showBanner(a);
+    } catch { /* offline */ }
+  }
+
   function openProfile() {
     if (!session) return;
     if (!dialog) {
@@ -566,6 +714,8 @@
     const closeBtn = h('button', { type: 'button', class: 'btn ghost', text: 'Close' });
     closeBtn.addEventListener('click', () => dialog.close());
 
+    const notifBox = h('div', { class: 'cloud-notif' });
+    renderNotifBox(notifBox);
     const adminLink = meta.isAdmin ? h('a', { class: 'btn ghost small', href: 'admin.html', text: 'Admin dashboard' }) : null;
 
     dialog.replaceChildren(h('div', { class: 'cloud-profile' },
@@ -574,6 +724,7 @@
       nameForm, nameMsg,
       h('h3', { text: 'Sync' }), statusEl,
       h('div', { class: 'cloud-row' }, syncBtn, adminLink),
+      h('h3', { text: 'Notifications' }), notifBox,
       h('hr'),
       h('div', { class: 'cloud-row spread' }, outBtn, closeBtn),
       delBtn,
@@ -584,6 +735,7 @@
   async function signOut() {
     if (navigator.onLine) await syncNow();
     if (Object.keys(meta.dirty).length && !confirm('Some changes have not synced yet. If you sign out now they will be lost from this device. Sign out anyway?')) return;
+    await disablePush(); // stop this device receiving the signed-out person's reminders
     const token = session && session.access_token;
     try { if (token && navigator.onLine) await api('/auth/v1/logout?scope=local', { method: 'POST', token }); } catch { /* ignore */ }
     saveSession(null);
@@ -595,6 +747,7 @@
     if (!confirm('Delete your account and all your synced tasks from the cloud? This cannot be undone.')) return;
     const token = await freshToken();
     if (!token) { alert('Connect to the internet to delete your account.'); return; }
+    await disablePush();
     try {
       const r = await api('/rest/v1/rpc/delete_my_account', { method: 'POST', token, body: {} });
       if (!r.ok) { alert('Could not delete the account. Please try again.'); return; }
@@ -607,7 +760,7 @@
   /* ---------- Start up ---------- */
   document.addEventListener('visibilitychange', () => {
     if (!session) return;
-    if (document.visibilityState === 'visible') { syncNow(); touch(); }
+    if (document.visibilityState === 'visible') { syncNow(); touch(); checkAnnouncement(); }
     else syncNow();
   });
   window.addEventListener('online', () => { syncNow(); touch(); updateStatus(); });
